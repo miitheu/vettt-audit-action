@@ -38,16 +38,21 @@ runs:
         set -euo pipefail
 
         API_URL="https://yhugdsegpdouhdtcmwom.supabase.co/functions/v1/audit-app"
+        # Public anon key required by the Supabase edge function gateway.
+        # This is NOT a secret — it's the same key used in the vettt.me client app.
+        ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlodWdkc2VncGRvdWhkdGNtd29tIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ5MDE1MzMsImV4cCI6MjA5MDQ3NzUzM30.Ec5W7hlNAJYvONC0yuOqho-yKWkXvzmKRrynBnVrS-k"
 
         echo "::group::Vettt Audit"
         echo "Auditing app $VETTT_APP_ID..."
         echo ""
 
-        # Call the audit endpoint with the API key
+        # Call the audit endpoint. Authorization carries the vtk_ API key;
+        # apikey is the public Supabase anon key required by the gateway.
         HTTP_RESPONSE=$(mktemp)
         HTTP_CODE=$(curl -s -o "$HTTP_RESPONSE" -w "%{http_code}" \
           -X POST "$API_URL" \
           -H "Authorization: Bearer $VETTT_API_KEY" \
+          -H "apikey: $ANON_KEY" \
           -H "Content-Type: application/json" \
           -d "{\"app_id\": \"$VETTT_APP_ID\"}")
 
