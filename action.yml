@@ -1,0 +1,109 @@
+name: "Vettt Audit"
+description: "Run a Vettt security, functional, and quality audit on your codebase. Costs 1 audit credit per run."
+author: "Vettt (vettt.me)"
+
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  api-key:
+    description: "Your Vettt API key (generate at vettt.me/dashboard → Settings). Store as a GitHub secret."
+    required: true
+  app-id:
+    description: "The Vettt app ID to audit. Find it in your Dashboard under My Apps."
+    required: true
+
+outputs:
+  score:
+    description: "The overall audit score (0-100)"
+    value: ${{ steps.audit.outputs.score }}
+  tier:
+    description: "The trust tier (gold, silver, bronze, or none)"
+    value: ${{ steps.audit.outputs.tier }}
+  status:
+    description: "The resulting app status"
+    value: ${{ steps.audit.outputs.status }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run Vettt Audit
+      id: audit
+      shell: bash
+      env:
+        VETTT_API_KEY: ${{ inputs.api-key }}
+        VETTT_APP_ID: ${{ inputs.app-id }}
+      run: |
+        set -euo pipefail
+
+        API_URL="https://yhugdsegpdouhdtcmwom.supabase.co/functions/v1/audit-app"
+
+        echo "::group::Vettt Audit"
+        echo "Auditing app $VETTT_APP_ID..."
+        echo ""
+
+        # Call the audit endpoint with the API key
+        HTTP_RESPONSE=$(mktemp)
+        HTTP_CODE=$(curl -s -o "$HTTP_RESPONSE" -w "%{http_code}" \
+          -X POST "$API_URL" \
+          -H "Authorization: Bearer $VETTT_API_KEY" \
+          -H "Content-Type: application/json" \
+          -d "{\"app_id\": \"$VETTT_APP_ID\"}")
+
+        BODY=$(cat "$HTTP_RESPONSE")
+        rm -f "$HTTP_RESPONSE"
+
+        # Handle errors
+        if [ "$HTTP_CODE" = "401" ]; then
+          echo "::error::Invalid API key. Generate one at https://vettt.me/dashboard (Settings tab)."
+          exit 1
+        fi
+
+        if [ "$HTTP_CODE" = "402" ]; then
+          echo "::error::No audit credits remaining. Purchase credits at https://vettt.me/pricing"
+          exit 1
+        fi
+
+        if [ "$HTTP_CODE" = "403" ]; then
+          echo "::error::Not authorized to audit this app. Check that the app-id belongs to your account."
+          exit 1
+        fi
+
+        if [ "$HTTP_CODE" = "409" ]; then
+          echo "::warning::Audit already in progress for this app. Skipping."
+          exit 0
+        fi
+
+        if [ "$HTTP_CODE" != "200" ]; then
+          echo "::error::Audit failed (HTTP $HTTP_CODE): $BODY"
+          exit 1
+        fi
+
+        # Parse results
+        SCORE=$(echo "$BODY" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('overall_score', 'N/A'))" 2>/dev/null || echo "N/A")
+        TIER=$(echo "$BODY" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('trust_tier') or 'none')" 2>/dev/null || echo "N/A")
+        STATUS=$(echo "$BODY" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('status', 'N/A'))" 2>/dev/null || echo "N/A")
+
+        # Output results
+        echo "score=$SCORE" >> "$GITHUB_OUTPUT"
+        echo "tier=$TIER" >> "$GITHUB_OUTPUT"
+        echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+
+        echo "╔══════════════════════════════════════╗"
+        echo "║         Vettt Audit Complete          ║"
+        echo "╠══════════════════════════════════════╣"
+        echo "║  Score:  $SCORE/100"
+        echo "║  Tier:   $TIER"
+        echo "║  Status: $STATUS"
+        echo "╚══════════════════════════════════════╝"
+        echo ""
+        echo "Full report: https://vettt.me/dashboard"
+        echo ""
+
+        echo "::endgroup::"
+
+        # Fail the step if score is below threshold (optional — users can override)
+        if [ "$SCORE" != "N/A" ] && [ "$SCORE" -lt 50 ] 2>/dev/null; then
+          echo "::warning::Score ($SCORE) is below the publish threshold (50). Review findings at https://vettt.me/dashboard"
+        fi
